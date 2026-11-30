@@ -1,9 +1,16 @@
 "use strict";
 
 const REPLAY_MINUTE = "2026-11-30T10:42";
-const REVIEW_VERSION = "0.1.4";
+const REVIEW_VERSION = "0.1.5";
 const STORAGE_KEY = "sot-review:lots:v1";
+const PUSH_KEY = "sot-review:pushes:v1";
 const LOT_SIZE = 100;
+const EVENTS = [
+  { action: "reduce", at: REPLAY_MINUTE, title: "建议减仓",
+    reasons: ["模拟价 12.03 元跌破结构低点 12.08 元", "板块同期走弱"] },
+  { action: "exit", at: "2026-11-30T10:43", title: "退出风险",
+    reasons: ["模拟价触及止损线", "盘口无有效买盘，剩余风险保留"] },
+];
 const COVERED_DATES = new Set(["2026-11-27", "2026-11-30"]);
 const EXAMPLE = [
   { id: "sample-old", symbol: "DEMO.SZ", when: "2026-11-27T10:30", price: 12.35, quantity: 400 },
@@ -74,8 +81,8 @@ function addSample(lots) {
   return [...lots, ...EXAMPLE.filter(lot => !ids.has(lot.id))];
 }
 
-function replay(lots, symbol, action) {
-  const selected = lots.filter(lot => lot.symbol === symbol && lot.when <= REPLAY_MINUTE);
+function replay(lots, symbol, action, at = REPLAY_MINUTE) {
+  const selected = lots.filter(lot => lot.symbol === symbol && lot.when <= at);
   const total = selected.reduce((sum, lot) => sum + lot.quantity, 0);
   if (!total) return null;
   const covered = selected.every(lot => COVERED_DATES.has(lot.when.slice(0, 10)));
@@ -85,6 +92,29 @@ function replay(lots, symbol, action) {
   const limit = sellable === null ? null : Math.min(total * pct / 100, sellable);
   const suggested = action === "exit" ? 0 : limit === null ? null : Math.floor(limit / LOT_SIZE) * LOT_SIZE;
   return { total, sellable, pct, suggested };
+}
+
+function generatePushes(lots, runId) {
+  const symbols = [...new Set(lots.map(lot => lot.symbol))];
+  return EVENTS.flatMap(event => symbols.flatMap(symbol => {
+    const sizing = replay(lots, symbol, event.action, event.at);
+    if (!sizing || (event.action === "reduce" && sizing.suggested === 0)) return [];
+    return [{ ...event, ...sizing, symbol, id: `${runId}-${symbol}-${event.action}` }];
+  }));
+}
+
+function feishuPreview(push) {
+  const status = push.action === "exit" ? "无有效买盘"
+    : push.sellable === null ? "可卖数量待核对" : "已按可卖上限与整手规则计算";
+  return [
+    `【模拟】${push.symbol} · ${push.title}`,
+    `触发时间：${push.at.replace("T", " ")}（北京时间）`,
+    "卖出理由：",
+    ...push.reasons.map((reason, index) => `${index + 1}. ${reason}`),
+    `目标比例：决策时总持仓的 ${push.pct}%`,
+    `可卖状态：${status}`,
+    `事件编号：${push.id}`,
+  ].join("\n");
 }
 
 function reviewRecord(note, scenario, savedAt) {
@@ -100,6 +130,7 @@ function start() {
   const get = id => document.getElementById(id);
   const form = get("entry");
   let lots = [];
+  let pushes = [];
   const ledger = createLedger({
     getItem: key => window.localStorage.getItem(key),
     setItem: (key, value) => window.localStorage.setItem(key, value),
@@ -113,7 +144,26 @@ function start() {
   }
   function resetSignal() {
     scenario = null;
-    get("signal").textContent = lots.length ? "选择一个场景重新回放。" : "先登记成交或载入示例。";
+    get("signal").textContent = pushes.length ? "选择股票代码后点「查看」。" : "该评审台尚无模拟推送记录。";
+  }
+  function readPushes() {
+    const saved = JSON.parse(window.localStorage.getItem(PUSH_KEY) ?? "[]");
+    if (!Array.isArray(saved) || !saved.every(push => typeof push?.symbol === "string" &&
+        typeof push.at === "string" && Array.isArray(push.reasons))) {
+      throw new Error("推送记录格式异常。");
+    }
+    return saved;
+  }
+  function renderPushPicker() {
+    const selector = get("symbols");
+    const previous = selector.value;
+    selector.replaceChildren();
+    const symbols = [...new Set(pushes.map(push => push.symbol))].sort();
+    if (!symbols.length) text(selector, "option", "暂无卖点推送").value = "";
+    for (const symbol of symbols) text(selector, "option", symbol).value = symbol;
+    if (symbols.includes(previous)) selector.value = previous;
+    get("view-signal").disabled = !symbols.length;
+    resetSignal();
   }
   function storageStatus(message, failed = false) {
     const status = get("storage-status");
@@ -130,7 +180,6 @@ function start() {
       return false;
     }
     render(focusRow);
-    resetSignal();
     get("entry-status").textContent = message;
     storageStatus(`已核对浏览器保存的 ${lots.length} 笔批次。`);
     return true;
@@ -147,16 +196,7 @@ function start() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   function render(focusRow = null) {
-    const previous = get("symbols").value;
-    get("symbols").replaceChildren();
     get("lots").replaceChildren();
-    const symbols = [...new Set(lots.map(lot => lot.symbol))];
-    for (const symbol of symbols) {
-      const option = text(get("symbols"), "option", symbol);
-      option.value = symbol;
-    }
-    if (symbols.includes(previous)) get("symbols").value = previous;
-    if (!symbols.length) text(get("symbols"), "option", "无登记").value = "";
     const deleteButtons = [];
     for (const [index, lot] of lots.entries()) {
       const row = text(get("lots"), "tr", "");
@@ -189,40 +229,52 @@ function start() {
       get("entry-status").textContent = "请检查证券代码、成交时间、价格和股数。股数为 100 的整数倍。";
       return;
     }
-    if (changeLots(records => [...records, entry], "模拟成交已登记并保存在当前浏览器。")) {
-      get("symbols").value = entry.symbol;
-    }
+    changeLots(records => [...records, entry], "模拟成交已登记并保存在当前浏览器。");
   });
   get("sample").addEventListener("click", () => {
-    if (changeLots(addSample, "已添加示例，原有批次已保留。")) {
-      get("symbols").value = EXAMPLE[0].symbol;
-    }
+    changeLots(addSample, "已添加示例，原有批次已保留。");
   });
   get("symbols").addEventListener("change", resetSignal);
-  for (const action of ["reduce", "exit"]) {
-    get(action).addEventListener("click", () => {
-      const symbol = get("symbols").value;
-      const result = replay(lots, symbol, action);
-      const output = get("signal");
-      output.replaceChildren();
-      if (!result) {
-        scenario = null;
-        output.textContent = "回放时点没有该证券的模拟持仓。";
+  get("view-signal").addEventListener("click", () => {
+    const records = pushes.filter(push => push.symbol === get("symbols").value);
+    const output = get("signal");
+    if (!records.length) { resetSignal(); return; }
+    output.replaceChildren();
+    scenario = records[0].action;
+    for (const push of records) {
+      const card = document.createElement("article");
+      output.append(card);
+      text(card, "strong", `${push.symbol} · ${push.title} · ${push.at.replace("T", " ")}`);
+      text(card, "p", `卖出理由：${push.reasons.join("；")}。`);
+      const shares = push.suggested === null ? "待核对" : `${push.suggested} 股`;
+      const sellable = push.sellable === null ? "待核对" : `${push.sellable} 股`;
+      text(card, "p", `触发时估算可卖 ${sellable} · 建议数量 ${shares}。`);
+      const preview = document.createElement("details");
+      card.append(preview);
+      text(preview, "summary", "查看飞书消息预览");
+      text(preview, "pre", feishuPreview(push));
+    }
+  });
+  get("run-replay").addEventListener("click", () => {
+    const status = get("replay-status");
+    try {
+      const runId = window.crypto.getRandomValues(new Uint32Array(2)).join("-");
+      const generated = generatePushes(ledger.read(), runId);
+      if (!generated.length) {
+        status.textContent = "回放时点没有符合条件的登记持仓。可添加示例后重试。";
         return;
       }
-      scenario = action;
-      text(output, "strong", symbol + (action === "exit" ? " · 退出风险" : " · 建议减仓"));
-      text(output, "p", action === "exit" ? "模拟价触及止损，盘口无有效买盘，剩余风险保留。"
-        : "模拟价 12.03 元跌破结构低点 12.08 元，板块同期走弱。");
-      text(output, "p", `目标比例 ${result.pct}% · 总持仓 ${result.total} 股。`);
-      const shares = result.suggested === null ? "待核对" : `${result.suggested} 股`;
-      const sellable = result.sellable === null ? "待核对" : `${result.sellable} 股`;
-      text(output, "p", `估算可卖 ${sellable} · 建议数量 ${shares}。`);
-      if (action === "reduce" && result.suggested === 0) {
-        text(output, "p", "按可卖上限和整手规则计算，本次不足一手。");
-      }
-    });
-  }
+      const updated = [...generated.reverse(), ...readPushes()].slice(0, 100);
+      const encoded = JSON.stringify(updated);
+      window.localStorage.setItem(PUSH_KEY, encoded);
+      if (window.localStorage.getItem(PUSH_KEY) !== encoded) throw new Error("推送记录保存失败。");
+      pushes = updated;
+      renderPushPicker();
+      status.textContent = `已生成 ${generated.length} 条模拟推送，可按股票代码查看。`;
+    } catch (error) {
+      status.textContent = error.message || "模拟推送未能保存。";
+    }
+  });
   get("backup-download").addEventListener("click", () => {
     if (!lots.length) return;
     downloadJson(backupRecord(lots), "sot-holdings-backup.json");
@@ -266,7 +318,6 @@ function start() {
     try {
       lots = ledger.read();
       render();
-      resetSignal();
       storageStatus(lots.length ? `已从此浏览器恢复 ${lots.length} 笔批次。`
         : "当前浏览器没有已保存的批次。有持仓备份时可从文件恢复。");
     } catch {
@@ -276,11 +327,22 @@ function start() {
   }
   window.addEventListener("storage", event => {
     if (event.key === STORAGE_KEY || event.key === null) reloadLots();
+    if (event.key === PUSH_KEY || event.key === null) reloadPushes();
   });
+  function reloadPushes() {
+    try {
+      pushes = readPushes();
+      renderPushPicker();
+    } catch {
+      get("signal").textContent = "当前无法读取模拟推送记录。";
+    }
+  }
   reloadLots();
+  reloadPushes();
 }
 
 if (typeof document !== "undefined") start();
 if (typeof module !== "undefined") {
-  module.exports = { replay, reviewRecord, createLedger, addSample, backupRecord, readBackup, mergeBackup, EXAMPLE };
+  module.exports = { replay, reviewRecord, createLedger, addSample, backupRecord, readBackup, mergeBackup,
+    generatePushes, feishuPreview, EXAMPLE };
 }

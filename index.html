@@ -6,12 +6,12 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
   <title>sot · 持仓卖点演示</title>
-  <link rel="stylesheet" href="./demo.css?v=0.1.4">
-  <script defer src="./demo.js?v=0.1.4"></script>
+  <link rel="stylesheet" href="./demo.css?v=0.1.5">
+  <script defer src="./demo.js?v=0.1.5"></script>
 </head>
 <body>
   <main>
-    <header><div>sot</div><span>公网评审 · 模拟行情 · v0.1.4</span></header>
+    <header><div>sot</div><span>公网评审 · 模拟行情 · v0.1.5</span></header>
     <h1>持仓卖点</h1>
     <p>模拟批次保存在当前浏览器。换浏览器或设备时，可下载持仓备份并恢复。</p>
     <div class="panels">
@@ -29,15 +29,18 @@
       </section>
       <section>
         <h2>查看卖点与理由</h2>
-        <p>回放时点为 2026 年 11 月 30 日 10:42（北京时间）。减仓建议先受可卖数量限制，再按每手 100 股向下取整。</p>
-        <label>证券代码<select id="symbols" aria-label="选择持仓"><option value="">无登记</option></select></label>
-        <div class="scenes">
-          <button id="reduce">结构低点失守</button>
-          <button id="exit" class="secondary">跌停且无有效买盘</button>
-        </div>
-        <div id="signal" aria-live="polite">先登记成交或载入示例。</div>
+        <p>这里只查询已经生成的卖点推送记录。</p>
+        <label>股票代码<select id="symbols" aria-label="选择有推送记录的股票"><option value="">暂无卖点推送</option></select></label>
+        <button id="view-signal" type="button" disabled>查看</button>
+        <div id="signal" aria-live="polite">该评审台尚无模拟推送记录。</div>
       </section>
     </div>
+    <section class="ledger">
+      <h2>模拟行情回放</h2>
+      <p>回放 2026 年 11 月 30 日 10:42 和 10:43 的示例行情。模拟引擎根据该时点的登记持仓生成推送记录。</p>
+      <button id="run-replay" type="button" class="secondary">运行模拟推送</button>
+      <p id="replay-status" aria-live="polite">回放仅在浏览器内生成记录和飞书预览。</p>
+    </section>
     <section class="ledger">
       <h2>模拟持仓批次</h2>
       <p id="storage-status" role="status">正在读取浏览器里的批次…</p>
@@ -58,7 +61,7 @@
         <label class="feedback-note">你观察到了什么？<textarea name="note" rows="3" maxlength="500" required placeholder="例如：跌停场景中，希望更明显地区分退出信号和可卖数量。"></textarea></label>
         <button type="submit">下载意见 JSON</button>
       </form>
-      <p id="feedback-status" aria-live="polite">文件只包含你填写的意见和最近选中的演示场景。请避免填写真实持仓或个人信息。</p>
+      <p id="feedback-status" aria-live="polite">文件只包含你填写的意见和最近查看的推送类型。请避免填写真实持仓或个人信息。</p>
     </section>
   </main>
 </body>
