@@ -1,12 +1,50 @@
 "use strict";
 
 const REPLAY_MINUTE = "2026-11-30T10:42";
-const REVIEW_VERSION = "0.1.2";
+const REVIEW_VERSION = "0.1.3";
+const STORAGE_KEY = "sot-review:lots:v1";
+const LOT_SIZE = 100;
 const COVERED_DATES = new Set(["2026-11-27", "2026-11-30"]);
 const EXAMPLE = [
-  { symbol: "DEMO.SZ", when: "2026-11-27T10:30", price: 12.35, quantity: 400 },
-  { symbol: "DEMO.SZ", when: "2026-11-30T09:35", price: 12.35, quantity: 600 },
+  { id: "sample-old", symbol: "DEMO.SZ", when: "2026-11-27T10:30", price: 12.35, quantity: 400 },
+  { id: "sample-new", symbol: "DEMO.SZ", when: "2026-11-30T09:35", price: 12.35, quantity: 600 },
 ];
+
+function validLot(lot) {
+  return !!lot && typeof lot.id === "string" && lot.id !== "" &&
+    typeof lot.symbol === "string" && /^[A-Z0-9.]{1,12}$/.test(lot.symbol) &&
+    typeof lot.when === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(lot.when) &&
+    Number.isFinite(lot.price) && lot.price > 0 &&
+    Number.isSafeInteger(lot.quantity) && lot.quantity > 0 &&
+    lot.quantity <= 10000000 && lot.quantity % LOT_SIZE === 0;
+}
+
+function createLedger(storage) {
+  function read() {
+    const value = storage.getItem(STORAGE_KEY);
+    if (value === null) return [];
+    const records = JSON.parse(value);
+    if (!Array.isArray(records) || !records.every(validLot) ||
+        new Set(records.map(record => record.id)).size !== records.length) {
+      throw new Error("保存的批次格式有误。");
+    }
+    return records;
+  }
+  return {
+    read,
+    update(change) {
+      const updated = change(read());
+      if (!updated.every(validLot)) throw new Error("批次格式有误。");
+      storage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      return updated;
+    },
+  };
+}
+
+function addSample(lots) {
+  const ids = new Set(lots.map(lot => lot.id));
+  return [...lots, ...EXAMPLE.filter(lot => !ids.has(lot.id))];
+}
 
 function replay(lots, symbol, action) {
   const selected = lots.filter(lot => lot.symbol === symbol && lot.when <= REPLAY_MINUTE);
@@ -16,9 +54,9 @@ function replay(lots, symbol, action) {
   const sellable = covered ? selected.filter(lot => lot.when < "2026-11-30")
     .reduce((sum, lot) => sum + lot.quantity, 0) : null;
   const pct = action === "exit" ? 100 : 25;
-  const target = Math.floor(total * pct / 100);
-  return { total, sellable, pct, target,
-    suggested: action === "exit" ? 0 : sellable === null ? null : Math.min(target, sellable) };
+  const limit = sellable === null ? null : Math.min(total * pct / 100, sellable);
+  const suggested = action === "exit" ? 0 : limit === null ? null : Math.floor(limit / LOT_SIZE) * LOT_SIZE;
+  return { total, sellable, pct, suggested };
 }
 
 function reviewRecord(note, scenario, savedAt) {
@@ -33,7 +71,11 @@ function reviewRecord(note, scenario, savedAt) {
 function start() {
   const get = id => document.getElementById(id);
   const form = get("entry");
-  const lots = [];
+  let lots = [];
+  const ledger = createLedger({
+    getItem: key => window.localStorage.getItem(key),
+    setItem: (key, value) => window.localStorage.setItem(key, value),
+  });
   let scenario = null;
   function text(parent, tag, value) {
     const node = document.createElement(tag);
@@ -44,6 +86,18 @@ function start() {
   function resetSignal() {
     scenario = null;
     get("signal").textContent = lots.length ? "选择一个场景重新回放。" : "先登记成交或载入示例。";
+  }
+  function changeLots(change, message, focusRow) {
+    try {
+      lots = ledger.update(change);
+    } catch {
+      get("entry-status").textContent = "浏览器未能保存批次，本次更改未生效。";
+      return false;
+    }
+    render(focusRow);
+    resetSignal();
+    get("entry-status").textContent = message;
+    return true;
   }
   function render(focusRow = null) {
     const previous = get("symbols").value;
@@ -67,10 +121,8 @@ function start() {
       button.className = "delete-lot";
       button.setAttribute("aria-label", `删除第 ${index + 1} 笔：${lot.symbol}，${lot.quantity} 股`);
       button.addEventListener("click", () => {
-        lots.splice(index, 1);
-        render(index);
-        resetSignal();
-        get("entry-status").textContent = `已删除 ${lot.symbol} 的 ${lot.quantity} 股批次。`;
+        changeLots(records => records.filter(record => record.id !== lot.id),
+                   `已删除 ${lot.symbol} 的 ${lot.quantity} 股批次。`, index);
       });
       deleteButtons.push(button);
     }
@@ -84,17 +136,19 @@ function start() {
     entry.symbol = entry.symbol.toUpperCase().trim();
     entry.quantity = Number(entry.quantity);
     entry.price = Number(entry.price);
-    lots.push(entry);
-    render();
-    get("symbols").value = entry.symbol;
-    get("entry-status").textContent = "模拟成交已登记。";
-    resetSignal();
+    entry.id = window.crypto.randomUUID();
+    if (!validLot(entry)) {
+      get("entry-status").textContent = "请检查证券代码、成交时间、价格和股数。股数为 100 的整数倍。";
+      return;
+    }
+    if (changeLots(records => [...records, entry], "模拟成交已登记并保存在当前浏览器。")) {
+      get("symbols").value = entry.symbol;
+    }
   });
   get("sample").addEventListener("click", () => {
-    lots.splice(0, lots.length, ...EXAMPLE);
-    render();
-    get("entry-status").textContent = "已载入示例。";
-    resetSignal();
+    if (changeLots(addSample, "已添加示例，原有批次已保留。")) {
+      get("symbols").value = EXAMPLE[0].symbol;
+    }
   });
   get("symbols").addEventListener("change", resetSignal);
   for (const action of ["reduce", "exit"]) {
@@ -112,8 +166,13 @@ function start() {
       text(output, "strong", symbol + (action === "exit" ? " · 退出风险" : " · 建议减仓"));
       text(output, "p", action === "exit" ? "模拟价触及止损，盘口无有效买盘，剩余风险保留。"
         : "模拟价 12.03 元跌破结构低点 12.08 元，板块同期走弱。");
-      text(output, "p", `计划 ${result.pct}% × 总持仓 ${result.total} 股 = ${result.target} 股。`);
-      text(output, "p", `估算可卖 ${result.sellable ?? "待核对"} · 建议数量 ${result.suggested ?? "待核对"}。`);
+      text(output, "p", `目标比例 ${result.pct}% · 总持仓 ${result.total} 股。`);
+      const shares = result.suggested === null ? "待核对" : `${result.suggested} 股`;
+      const sellable = result.sellable === null ? "待核对" : `${result.sellable} 股`;
+      text(output, "p", `估算可卖 ${sellable} · 建议数量 ${shares}。`);
+      if (action === "reduce" && result.suggested === 0) {
+        text(output, "p", "按可卖上限和整手规则计算，本次不足一手。");
+      }
     });
   }
   get("feedback").addEventListener("submit", event => {
@@ -136,8 +195,20 @@ function start() {
       status.textContent = error.message;
     }
   });
-  render();
+  function reloadLots() {
+    try {
+      lots = ledger.read();
+      render();
+      resetSignal();
+    } catch {
+      get("entry-status").textContent = "浏览器中的批次无法读取。请检查当前浏览器的存储设置。";
+    }
+  }
+  window.addEventListener("storage", event => {
+    if (event.key === STORAGE_KEY || event.key === null) reloadLots();
+  });
+  reloadLots();
 }
 
 if (typeof document !== "undefined") start();
-if (typeof module !== "undefined") module.exports = { replay, reviewRecord, EXAMPLE };
+if (typeof module !== "undefined") module.exports = { replay, reviewRecord, createLedger, addSample, EXAMPLE };
