@@ -6,12 +6,12 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
   <title>sot · 持仓卖点演示</title>
-  <link rel="stylesheet" href="./demo.css">
-  <script defer src="./demo.js"></script>
+  <link rel="stylesheet" href="./demo.css?v=0.1.2">
+  <script defer src="./demo.js?v=0.1.2"></script>
 </head>
 <body>
   <main>
-    <header><div>sot</div><span>公网评审 · 模拟行情 · v0.1.1</span></header>
+    <header><div>sot</div><span>公网评审 · 模拟行情 · v0.1.2</span></header>
     <h1>持仓卖点</h1>
     <p>用两笔模拟成交体验录入、T+1 数量限制和卖点解释。刷新会清空本次操作，请使用测试数据。</p>
     <div class="panels">
@@ -41,7 +41,7 @@
     <section class="ledger">
       <h2>模拟持仓批次</h2>
       <div class="table-wrap"><table>
-        <thead><tr><th>证券</th><th>成交时间</th><th>成交价</th><th>股数</th></tr></thead>
+        <thead><tr><th>证券</th><th>成交时间</th><th>成交价</th><th>股数</th><th scope="col">操作</th></tr></thead>
         <tbody id="lots"></tbody>
       </table></div>
     </section>

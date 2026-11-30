@@ -1,7 +1,7 @@
 "use strict";
 
 const REPLAY_MINUTE = "2026-11-30T10:42";
-const REVIEW_VERSION = "0.1.1";
+const REVIEW_VERSION = "0.1.2";
 const COVERED_DATES = new Set(["2026-11-27", "2026-11-30"]);
 const EXAMPLE = [
   { symbol: "DEMO.SZ", when: "2026-11-27T10:30", price: 12.35, quantity: 400 },
@@ -41,7 +41,11 @@ function start() {
     parent.append(node);
     return node;
   }
-  function render() {
+  function resetSignal() {
+    scenario = null;
+    get("signal").textContent = lots.length ? "选择一个场景重新回放。" : "先登记成交或载入示例。";
+  }
+  function render(focusRow = null) {
     const previous = get("symbols").value;
     get("symbols").replaceChildren();
     get("lots").replaceChildren();
@@ -52,11 +56,26 @@ function start() {
     }
     if (symbols.includes(previous)) get("symbols").value = previous;
     if (!symbols.length) text(get("symbols"), "option", "无登记").value = "";
-    for (const lot of lots) {
+    const deleteButtons = [];
+    for (const [index, lot] of lots.entries()) {
       const row = text(get("lots"), "tr", "");
       for (const value of [lot.symbol, lot.when.replace("T", " "), lot.price.toFixed(2), lot.quantity]) {
         text(row, "td", value);
       }
+      const button = text(text(row, "td", ""), "button", "删除");
+      button.type = "button";
+      button.className = "delete-lot";
+      button.setAttribute("aria-label", `删除第 ${index + 1} 笔：${lot.symbol}，${lot.quantity} 股`);
+      button.addEventListener("click", () => {
+        lots.splice(index, 1);
+        render(index);
+        resetSignal();
+        get("entry-status").textContent = `已删除 ${lot.symbol} 的 ${lot.quantity} 股批次。`;
+      });
+      deleteButtons.push(button);
+    }
+    if (focusRow !== null) {
+      (deleteButtons[Math.min(focusRow, deleteButtons.length - 1)] ?? form.elements.symbol).focus();
     }
   }
   form.addEventListener("submit", event => {
@@ -69,17 +88,15 @@ function start() {
     render();
     get("symbols").value = entry.symbol;
     get("entry-status").textContent = "模拟成交已登记。";
-    get("signal").textContent = "选择一个场景重新回放。";
+    resetSignal();
   });
   get("sample").addEventListener("click", () => {
     lots.splice(0, lots.length, ...EXAMPLE);
     render();
     get("entry-status").textContent = "已载入示例。";
-    get("signal").textContent = "选择一个场景回放。";
+    resetSignal();
   });
-  get("symbols").addEventListener("change", () => {
-    get("signal").textContent = "选择一个场景回放。";
-  });
+  get("symbols").addEventListener("change", resetSignal);
   for (const action of ["reduce", "exit"]) {
     get(action).addEventListener("click", () => {
       const symbol = get("symbols").value;
@@ -87,6 +104,7 @@ function start() {
       const output = get("signal");
       output.replaceChildren();
       if (!result) {
+        scenario = null;
         output.textContent = "回放时点没有该证券的模拟持仓。";
         return;
       }
