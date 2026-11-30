@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>sot · 持仓卖点演示</title>
+  <link rel="stylesheet" href="./demo.css">
+  <script defer src="./demo.js"></script>
+</head>
+<body>
+  <main>
+    <header><div>sot</div><span>公网评审 · 模拟行情 · v0.1.1</span></header>
+    <h1>持仓卖点</h1>
+    <p>用两笔模拟成交体验录入、T+1 数量限制和卖点解释。刷新会清空本次操作，请使用测试数据。</p>
+    <div class="panels">
+      <section>
+        <h2>登记模拟成交</h2>
+        <form id="entry">
+          <label>证券代码<input name="symbol" value="DEMO.SZ" required pattern="[A-Za-z0-9.]{1,12}"></label>
+          <label>成交时间<input type="datetime-local" name="when" value="2026-11-30T09:35" required></label>
+          <label>成交价（元）<input type="number" name="price" value="12.35" min="0.01" step="0.01" required></label>
+          <label>股数<input type="number" name="quantity" value="600" min="1" max="10000000" required></label>
+          <button type="submit">登记买入</button>
+        </form>
+        <button id="sample" class="secondary" type="button">载入 400 + 600 股示例</button>
+        <p id="entry-status" aria-live="polite"></p>
+      </section>
+      <section>
+        <h2>查看卖点与理由</h2>
+        <p>回放时点为 2026 年 11 月 30 日 10:42（北京时间）。</p>
+        <label>证券代码<select id="symbols" aria-label="选择持仓"><option value="">无登记</option></select></label>
+        <div class="scenes">
+          <button id="reduce">结构低点失守</button>
+          <button id="exit" class="secondary">跌停且无有效买盘</button>
+        </div>
+        <div id="signal" aria-live="polite">先登记成交或载入示例。</div>
+      </section>
+    </div>
+    <section class="ledger">
+      <h2>模拟持仓批次</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>证券</th><th>成交时间</th><th>成交价</th><th>股数</th></tr></thead>
+        <tbody id="lots"></tbody>
+      </table></div>
+    </section>
+    <section class="ledger">
+      <h2>导出评审意见</h2>
+      <form id="feedback">
+        <label class="feedback-note">你观察到了什么？<textarea name="note" rows="3" maxlength="500" required placeholder="例如：跌停场景中，希望更明显地区分退出信号和可卖数量。"></textarea></label>
+        <button type="submit">下载意见 JSON</button>
+      </form>
+      <p id="feedback-status" aria-live="polite">文件只包含你填写的意见和最近选中的演示场景。请避免填写真实持仓或个人信息。</p>
+    </section>
+  </main>
+</body>
+</html>
