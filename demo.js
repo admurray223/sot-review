@@ -1,7 +1,7 @@
 "use strict";
 
 const REPLAY_MINUTE = "2026-11-30T10:42";
-const REVIEW_VERSION = "0.1.3";
+const REVIEW_VERSION = "0.1.4";
 const STORAGE_KEY = "sot-review:lots:v1";
 const LOT_SIZE = 100;
 const COVERED_DATES = new Set(["2026-11-27", "2026-11-30"]);
@@ -19,13 +19,37 @@ function validLot(lot) {
     lot.quantity <= 10000000 && lot.quantity % LOT_SIZE === 0;
 }
 
+function validLots(records) {
+  return Array.isArray(records) && records.every(validLot) &&
+    new Set(records.map(record => record.id)).size === records.length;
+}
+
+function backupRecord(lots) {
+  if (!validLots(lots)) throw new Error("批次格式有误。");
+  return { project: "sot-review", type: "holdings-backup", schema: 1, lots };
+}
+
+function readBackup(value) {
+  let record;
+  try { record = JSON.parse(value); } catch { throw new Error("备份不是有效的 JSON 文件。"); }
+  if (record?.project !== "sot-review" || record.type !== "holdings-backup" ||
+      record.schema !== 1 || !validLots(record.lots)) {
+    throw new Error("这不是有效的 sot 持仓备份。");
+  }
+  return record.lots;
+}
+
+function mergeBackup(current, backup) {
+  const ids = new Set(current.map(lot => lot.id));
+  return [...current, ...backup.filter(lot => !ids.has(lot.id))];
+}
+
 function createLedger(storage) {
   function read() {
     const value = storage.getItem(STORAGE_KEY);
     if (value === null) return [];
     const records = JSON.parse(value);
-    if (!Array.isArray(records) || !records.every(validLot) ||
-        new Set(records.map(record => record.id)).size !== records.length) {
+    if (!validLots(records)) {
       throw new Error("保存的批次格式有误。");
     }
     return records;
@@ -34,8 +58,12 @@ function createLedger(storage) {
     read,
     update(change) {
       const updated = change(read());
-      if (!updated.every(validLot)) throw new Error("批次格式有误。");
-      storage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      if (!validLots(updated)) throw new Error("批次格式有误。");
+      const serialized = JSON.stringify(updated);
+      storage.setItem(STORAGE_KEY, serialized);
+      if (storage.getItem(STORAGE_KEY) !== serialized) {
+        throw new Error("浏览器没有保留写入的批次。");
+      }
       return updated;
     },
   };
@@ -87,17 +115,36 @@ function start() {
     scenario = null;
     get("signal").textContent = lots.length ? "选择一个场景重新回放。" : "先登记成交或载入示例。";
   }
+  function storageStatus(message, failed = false) {
+    const status = get("storage-status");
+    status.textContent = message;
+    status.classList.toggle("storage-problem", failed);
+    get("backup-download").disabled = lots.length === 0;
+  }
   function changeLots(change, message, focusRow) {
     try {
       lots = ledger.update(change);
     } catch {
       get("entry-status").textContent = "浏览器未能保存批次，本次更改未生效。";
+      storageStatus("没有确认保存。若页面还有批次，请先下载备份。", true);
       return false;
     }
     render(focusRow);
     resetSignal();
     get("entry-status").textContent = message;
+    storageStatus(`已核对浏览器保存的 ${lots.length} 笔批次。`);
     return true;
+  }
+  function downloadJson(record, name) {
+    const file = new Blob([JSON.stringify(record, null, 2) + "\n"], { type: "application/json" });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   function render(focusRow = null) {
     const previous = get("symbols").value;
@@ -136,7 +183,8 @@ function start() {
     entry.symbol = entry.symbol.toUpperCase().trim();
     entry.quantity = Number(entry.quantity);
     entry.price = Number(entry.price);
-    entry.id = window.crypto.randomUUID();
+    entry.id = "lot-" + Array.from(window.crypto.getRandomValues(new Uint8Array(16)),
+                                   value => value.toString(16).padStart(2, "0")).join("");
     if (!validLot(entry)) {
       get("entry-status").textContent = "请检查证券代码、成交时间、价格和股数。股数为 100 的整数倍。";
       return;
@@ -175,21 +223,40 @@ function start() {
       }
     });
   }
+  get("backup-download").addEventListener("click", () => {
+    if (!lots.length) return;
+    downloadJson(backupRecord(lots), "sot-holdings-backup.json");
+    get("backup-status").textContent = `已请求下载 ${lots.length} 笔模拟持仓的备份。`;
+  });
+  get("backup-file").addEventListener("change", async event => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    const status = get("backup-status");
+    try {
+      if (file.size > 2000000) throw new Error("备份文件超过 2 MB。");
+      const records = readBackup(await file.text());
+      let added = 0;
+      const saved = changeLots(current => {
+        const merged = mergeBackup(current, records);
+        added = merged.length - current.length;
+        return merged;
+      }, "已处理持仓备份。");
+      status.textContent = saved ? `已恢复 ${added} 笔，当前共 ${lots.length} 笔。已有批次保留。`
+        : "浏览器未能保存恢复的批次，请保留原备份文件。";
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      input.value = "";
+    }
+  });
   get("feedback").addEventListener("submit", event => {
     event.preventDefault();
     const status = get("feedback-status");
     try {
       const record = reviewRecord(new FormData(event.currentTarget).get("note"),
                                   scenario, new Date().toISOString());
-      const file = new Blob([JSON.stringify(record, null, 2) + "\n"], { type: "application/json" });
-      const url = URL.createObjectURL(file);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "sot-review.json";
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadJson(record, "sot-review.json");
       status.textContent = "已请求下载意见文件。";
     } catch (error) {
       status.textContent = error.message;
@@ -200,8 +267,11 @@ function start() {
       lots = ledger.read();
       render();
       resetSignal();
+      storageStatus(lots.length ? `已从此浏览器恢复 ${lots.length} 笔批次。`
+        : "当前浏览器没有已保存的批次。有持仓备份时可从文件恢复。");
     } catch {
       get("entry-status").textContent = "浏览器中的批次无法读取。请检查当前浏览器的存储设置。";
+      storageStatus("当前无法读取已保存的批次。", true);
     }
   }
   window.addEventListener("storage", event => {
@@ -211,4 +281,6 @@ function start() {
 }
 
 if (typeof document !== "undefined") start();
-if (typeof module !== "undefined") module.exports = { replay, reviewRecord, createLedger, addSample, EXAMPLE };
+if (typeof module !== "undefined") {
+  module.exports = { replay, reviewRecord, createLedger, addSample, backupRecord, readBackup, mergeBackup, EXAMPLE };
+}

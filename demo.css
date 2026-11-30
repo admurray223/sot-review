@@ -26,6 +26,10 @@ table { border-collapse: collapse; text-align: left; width: 100%; white-space: n
 td, th { padding: 8px; border-bottom: 1px solid #dce4e8; }
 .delete-lot { background: white; color: #963236; border-color: #cc9a9a; }
 .delete-lot:hover { background: #fff0f0; }
+.backup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.backup-actions input { width: auto; max-width: 100%; }
+#storage-status, #backup-status { margin: 8px 0; font-size: .9rem; }
+.storage-problem { color: #963236; }
 #feedback { display: flex; flex-wrap: wrap; align-items: flex-end; }
 .feedback-note { flex: 1 0 min(100%, 340px); }
 #feedback-status { margin: 10px 0 0; color: #4b556a; font-size: .9rem; }

@@ -6,14 +6,14 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
   <title>sot · 持仓卖点演示</title>
-  <link rel="stylesheet" href="./demo.css?v=0.1.3">
-  <script defer src="./demo.js?v=0.1.3"></script>
+  <link rel="stylesheet" href="./demo.css?v=0.1.4">
+  <script defer src="./demo.js?v=0.1.4"></script>
 </head>
 <body>
   <main>
-    <header><div>sot</div><span>公网评审 · 模拟行情 · v0.1.3</span></header>
+    <header><div>sot</div><span>公网评审 · 模拟行情 · v0.1.4</span></header>
     <h1>持仓卖点</h1>
-    <p>模拟批次保存在当前浏览器，刷新可继续使用。数据不会上传或跨设备同步，请使用测试数据。</p>
+    <p>模拟批次保存在当前浏览器。换浏览器或设备时，可下载持仓备份并恢复。</p>
     <div class="panels">
       <section>
         <h2>登记模拟成交</h2>
@@ -40,6 +40,13 @@
     </div>
     <section class="ledger">
       <h2>模拟持仓批次</h2>
+      <p id="storage-status" role="status">正在读取浏览器里的批次…</p>
+      <div class="backup-actions">
+        <button id="backup-download" type="button" class="secondary" disabled>下载持仓备份</button>
+        <label for="backup-file">恢复持仓备份（保留当前批次）</label>
+        <input id="backup-file" type="file" accept=".json,application/json">
+      </div>
+      <p id="backup-status" aria-live="polite"></p>
       <div class="table-wrap"><table>
         <thead><tr><th>证券</th><th>成交时间</th><th>成交价</th><th>股数</th><th scope="col">操作</th></tr></thead>
         <tbody id="lots"></tbody>
