@@ -1,7 +1,7 @@
 "use strict";
 
 const REPLAY_MINUTE = "2026-11-30T10:42";
-const REVIEW_VERSION = "0.1.6";
+const REVIEW_VERSION = "0.1.7";
 const STORAGE_KEY = "sot-review:lots:v1";
 const PUSH_KEY = "sot-review:pushes:v1";
 const LOT_SIZE = 100;
