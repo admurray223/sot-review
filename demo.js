@@ -1,7 +1,7 @@
 "use strict";
 
 const REPLAY_MINUTE = "2026-11-30T10:42";
-const REVIEW_VERSION = "0.1.5";
+const REVIEW_VERSION = "0.1.6";
 const STORAGE_KEY = "sot-review:lots:v1";
 const PUSH_KEY = "sot-review:pushes:v1";
 const LOT_SIZE = 100;
@@ -23,7 +23,8 @@ function validLot(lot) {
     typeof lot.when === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(lot.when) &&
     Number.isFinite(lot.price) && lot.price > 0 &&
     Number.isSafeInteger(lot.quantity) && lot.quantity > 0 &&
-    lot.quantity <= 10000000 && lot.quantity % LOT_SIZE === 0;
+    lot.quantity <= 10000000 && lot.quantity % LOT_SIZE === 0 &&
+    (lot.stop == null || (Number.isFinite(lot.stop) && lot.stop > 0 && lot.stop < lot.price));
 }
 
 function validLots(records) {
@@ -212,6 +213,31 @@ function start() {
                    `已删除 ${lot.symbol} 的 ${lot.quantity} 股批次。`, index);
       });
       deleteButtons.push(button);
+      if (!lot.id.startsWith("sample-")) {
+        const cell = text(row, "td", "");
+        const input = text(cell, "input", "");
+        input.type = "number";
+        input.step = "0.01";
+        input.min = "0.01";
+        input.value = lot.stop ?? "";
+        input.placeholder = "选填";
+        input.setAttribute("aria-label", `第 ${index + 1} 笔止损价`);
+        const save = text(cell, "button", "保存");
+        save.type = "button";
+        save.className = "secondary";
+        cell.className = "stop-editor";
+        save.addEventListener("click", () => {
+          const stop = input.value === "" ? null : Number(input.value);
+          if (!validLot({ ...lot, stop })) {
+            get("entry-status").textContent = "止损价须大于零且低于买入价。";
+            return;
+          }
+          changeLots(records => records.map(record => record.id === lot.id ? { ...record, stop } : record),
+                     "已更新止损价。");
+        });
+      } else {
+        text(row, "td", "演示批次");
+      }
     }
     if (focusRow !== null) {
       (deleteButtons[Math.min(focusRow, deleteButtons.length - 1)] ?? form.elements.symbol).focus();
@@ -223,10 +249,11 @@ function start() {
     entry.symbol = entry.symbol.toUpperCase().trim();
     entry.quantity = Number(entry.quantity);
     entry.price = Number(entry.price);
+    entry.stop = entry.stop ? Number(entry.stop) : null;
     entry.id = "lot-" + Array.from(window.crypto.getRandomValues(new Uint8Array(16)),
                                    value => value.toString(16).padStart(2, "0")).join("");
     if (!validLot(entry)) {
-      get("entry-status").textContent = "请检查证券代码、成交时间、价格和股数。股数为 100 的整数倍。";
+      get("entry-status").textContent = "请检查输入。股数为 100 的整数倍，止损价须低于成交价。";
       return;
     }
     changeLots(records => [...records, entry], "模拟成交已登记并保存在当前浏览器。");
